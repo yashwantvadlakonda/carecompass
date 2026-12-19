@@ -3,16 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { destinations, type DestinationCity } from '../lib/destinations'
+import { SampleCases } from './SampleCases'
+
+const maxAudioBytes = 10 * 1024 * 1024
+const maxRecordingSeconds = 60
 
 type Props = {
-  city: DestinationCity
-  onCityChange: (city: DestinationCity) => void
+  sessionId: string
+  city: string
+  cities: string[]
+  onCityChange: (city: string) => void
   onCaseCreated: (caseId: Id<'cases'>) => void
 }
 
 type RecordingMode = 'hold' | 'toggle'
-type InputMethod = 'voice' | 'text'
+type InputMethod = 'voice' | 'upload' | 'text'
 
 const languageSuggestions = [
   'Arabic',
@@ -32,7 +37,21 @@ function formatElapsedTime(seconds: number) {
   return `${minutes}:${remainder}`
 }
 
-export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
+function isAudioFile(file: Blob) {
+  return (
+    !file.type ||
+    file.type.startsWith('audio/') ||
+    file.type === 'application/octet-stream'
+  )
+}
+
+export function Recorder({
+  sessionId,
+  city,
+  cities,
+  onCityChange,
+  onCaseCreated,
+}: Props) {
   const [recordingMode, setRecordingMode] = useState<RecordingMode>('hold')
   const [inputMethod, setInputMethod] = useState<InputMethod>('voice')
   const [isStarting, setIsStarting] = useState(false)
@@ -57,27 +76,44 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
 
     const intervalId = window.setInterval(() => {
       const startedAt = recordingStartedAtRef.current
-      if (startedAt !== null) {
-        setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
+      if (startedAt === null) return
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000)
+      setElapsedSeconds(Math.min(elapsed, maxRecordingSeconds))
+      if (elapsed >= maxRecordingSeconds && recorderRef.current?.state === 'recording') {
+        recorderRef.current.stop()
       }
     }, 250)
 
     return () => window.clearInterval(intervalId)
   }, [isRecording])
 
-  async function uploadRecording(blob: Blob) {
+  async function uploadAudio(file: Blob) {
+    if (file.size === 0) {
+      setError('The audio file is empty. Choose another file or make a new recording.')
+      return
+    }
+    if (file.size > maxAudioBytes) {
+      setError('Audio files must be 10 MB or smaller.')
+      return
+    }
+    if (!isAudioFile(file)) {
+      setError('Choose an audio file in MP3, WAV, M4A, OGG, or WebM format.')
+      return
+    }
+
     setIsUploading(true)
     setError(null)
 
     try {
-      const uploadUrl = await generateUploadUrl()
+      const uploadUrl = await generateUploadUrl({ sessionId })
       const response = await fetch(uploadUrl, {
         method: 'POST',
-        headers: { 'Content-Type': blob.type || 'audio/webm' },
-        body: blob,
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+        signal: AbortSignal.timeout(120_000),
       })
       if (!response.ok) {
-        throw new Error(`Audio upload failed (${response.status}).`)
+        throw new Error(`Audio upload failed (${response.status}). Please try again.`)
       }
 
       const result: unknown = await response.json()
@@ -92,6 +128,7 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
 
       const caseId = await createCase({
         audioId: result.storageId as Id<'_storage'>,
+        sessionId,
         city,
       })
       onCaseCreated(caseId)
@@ -114,6 +151,7 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
 
     try {
       const caseId = await createTextCase({
+        sessionId,
         city,
         language: typedLanguage.trim(),
         transcript: typedDescription.trim(),
@@ -138,25 +176,24 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
     setError(null)
     setIsStarting(true)
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Audio recording is not supported by this browser.')
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('Audio recording is not supported by this browser. Upload an audio file instead.')
       }
-      if (typeof MediaRecorder === 'undefined') {
-        throw new Error('Audio recording is not supported by this browser.')
-      }
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       if (!holdRef.current) {
         stream.getTracks().forEach((track) => track.stop())
         return
       }
 
-      const mimeType = [
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/mp4',
-      ].find((candidate) => MediaRecorder.isTypeSupported(candidate))
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
+      const supportedMimeType =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((type) =>
+              MediaRecorder.isTypeSupported(type),
+            )
+          : undefined
+      const recorder = supportedMimeType
+        ? new MediaRecorder(stream, { mimeType: supportedMimeType })
         : new MediaRecorder(stream)
 
       chunksRef.current = []
@@ -170,23 +207,26 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
         setIsRecording(false)
         const startedAt = recordingStartedAtRef.current
         if (startedAt !== null) {
-          setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
+          setElapsedSeconds(
+            Math.min(
+              Math.floor((Date.now() - startedAt) / 1000),
+              maxRecordingSeconds,
+            ),
+          )
         }
         recordingStartedAtRef.current = null
         const recording = new Blob(chunksRef.current, {
           type: recorder.mimeType || 'audio/webm',
         })
-        if (recording.size === 0) {
-          setError('No audio was recorded. Speak while the recording is active.')
-          return
-        }
-        void uploadRecording(recording)
+        void uploadAudio(recording)
       })
-      recorder.addEventListener('error', () => {
+      recorder.addEventListener('error', (event) => {
         stream.getTracks().forEach((track) => track.stop())
         streamRef.current = null
         recorderRef.current = null
+        recordingStartedAtRef.current = null
         setIsRecording(false)
+        Sentry.captureException(event)
         setError('The recording could not be completed. Please try again.')
       })
 
@@ -198,13 +238,15 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
       setIsRecording(true)
     } catch (recordingError) {
       holdRef.current = false
+      Sentry.captureException(recordingError)
       setError(
-        recordingError instanceof Error &&
-          recordingError.name === 'NotAllowedError'
-          ? 'Microphone access was denied. Allow microphone access and try again.'
-          : recordingError instanceof Error
-            ? recordingError.message
-            : 'Unable to start recording. Please try again.',
+        recordingError instanceof Error && recordingError.name === 'NotAllowedError'
+          ? 'Microphone access was denied. Allow microphone access or upload an audio file instead.'
+          : recordingError instanceof Error && recordingError.name === 'NotFoundError'
+            ? 'No microphone was found. Connect a microphone or upload an audio file instead.'
+            : recordingError instanceof Error
+              ? recordingError.message
+              : 'Unable to start recording. Please try again.',
       )
     } finally {
       operationRef.current = false
@@ -239,6 +281,8 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
     if (recordingMode === 'hold') stopRecording()
   }
 
+  const disabled = isStarting || isRecording || isUploading
+
   return (
     <section className="recorder-card" aria-labelledby="recording-title">
       <div className="form-heading">
@@ -253,12 +297,12 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
         <span>Destination city</span>
         <select
           value={city}
-          onChange={(event) => onCityChange(event.target.value as DestinationCity)}
-          disabled={isStarting || isRecording || isUploading}
+          onChange={(event) => onCityChange(event.target.value)}
+          disabled={disabled}
         >
-          {destinations.map((destination) => (
-            <option key={destination.name} value={destination.name}>
-              {destination.name}
+          {cities.map((destination) => (
+            <option key={destination} value={destination}>
+              {destination}
             </option>
           ))}
         </select>
@@ -270,39 +314,34 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
       </p>
 
       <div className="input-method-toggle" role="group" aria-label="How would you like to describe the concern?">
-        <button
-          type="button"
-          className={inputMethod === 'voice' ? 'is-selected' : ''}
-          aria-pressed={inputMethod === 'voice'}
-          disabled={isStarting || isRecording || isUploading}
-          onClick={() => {
-            setInputMethod('voice')
-            setError(null)
-          }}
-        >
-          Record
-        </button>
-        <button
-          type="button"
-          className={inputMethod === 'text' ? 'is-selected' : ''}
-          aria-pressed={inputMethod === 'text'}
-          disabled={isStarting || isRecording || isUploading}
-          onClick={() => {
-            setInputMethod('text')
-            setError(null)
-          }}
-        >
-          Type instead
-        </button>
+        {([
+          ['voice', 'Record'],
+          ['upload', 'Upload audio'],
+          ['text', 'Type instead'],
+        ] as const).map(([method, label]) => (
+          <button
+            key={method}
+            type="button"
+            className={inputMethod === method ? 'is-selected' : ''}
+            aria-pressed={inputMethod === method}
+            disabled={disabled}
+            onClick={() => {
+              setInputMethod(method)
+              setError(null)
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {inputMethod === 'voice' ? (
+      {inputMethod === 'voice' && (
         <div className="voice-input-panel">
           <div className="recording-mode-toggle" role="group" aria-label="Recording control">
             <button
               type="button"
               aria-pressed={recordingMode === 'hold'}
-              disabled={isStarting || isRecording || isUploading}
+              disabled={disabled}
               onClick={() => setRecordingMode('hold')}
             >
               Hold to record
@@ -310,7 +349,7 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
             <button
               type="button"
               aria-pressed={recordingMode === 'toggle'}
-              disabled={isStarting || isRecording || isUploading}
+              disabled={disabled}
               onClick={() => setRecordingMode('toggle')}
             >
               Click to toggle
@@ -380,14 +419,16 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
           </button>
 
           {isRecording && (
-            <div className="recording-readout" role="status">
+            <div className="recording-readout" role="status" aria-live="polite">
               <span className="waveform" aria-hidden="true">
                 {Array.from({ length: 7 }, (_, index) => (
                   <span className={`wave-bar wave-bar-${index + 1}`} key={index} />
                 ))}
               </span>
               <span className="recording-timer">{formatElapsedTime(elapsedSeconds)}</span>
-              <span className="recording-live-label">Recording</span>
+              <span className="recording-live-label">
+                Recording · up to {formatElapsedTime(maxRecordingSeconds)}
+              </span>
             </div>
           )}
 
@@ -395,9 +436,33 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
             {recordingMode === 'hold'
               ? 'Keep holding while you speak. Press and hold with Space or Enter when using a keyboard.'
               : 'Click to start and click again to finish. With a keyboard, focus this button and press Space or Enter.'}
+            {' '}Recordings stop automatically after 60 seconds.
           </p>
+          <SampleCases disabled={disabled} onAudioFile={uploadAudio} />
         </div>
-      ) : (
+      )}
+
+      {inputMethod === 'upload' && (
+        <div className="audio-upload-panel">
+          <label className="typed-language-field">
+            <span>Choose an audio file</span>
+            <input
+              type="file"
+              accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"
+              disabled={disabled}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0]
+                if (file) void uploadAudio(file)
+                event.currentTarget.value = ''
+              }}
+            />
+          </label>
+          <p className="record-hint">MP3, WAV, M4A, OGG, or WebM · 10 MB maximum.</p>
+          <SampleCases disabled={disabled} onAudioFile={uploadAudio} />
+        </div>
+      )}
+
+      {inputMethod === 'text' && (
         <form
           className="typed-input-panel"
           onSubmit={(event) => {
@@ -427,7 +492,7 @@ export function Recorder({ city, onCityChange, onCaseCreated }: Props) {
             <textarea
               value={typedDescription}
               onChange={(event) => setTypedDescription(event.target.value)}
-              maxLength={10000}
+              maxLength={10_000}
               rows={5}
               required
               disabled={isUploading}

@@ -5,7 +5,8 @@ import { api } from '../convex/_generated/api'
 import type { Id } from '../convex/_generated/dataModel'
 import { CaseView } from './components/CaseView'
 import { Recorder } from './components/Recorder'
-import { emergencyNumbersFor, type DestinationCity } from './lib/destinations'
+import { emergencyNumbersFor } from './lib/destinations'
+import { getOrCreateSessionId } from './lib/session'
 import './App.css'
 
 const progressSteps = [
@@ -14,12 +15,26 @@ const progressSteps = [
   { number: '03', label: 'Clinic Match' },
 ] as const
 
+const knownCities = ['Dubai', 'Singapore', 'London']
+
 function App() {
   const [caseId, setCaseId] = useState<Id<'cases'> | null>(null)
-  const [city, setCity] = useState<DestinationCity>('Dubai')
+  const [city, setCity] = useState('Dubai')
+  const [session] = useState(() => {
+    try {
+      return { sessionId: getOrCreateSessionId(), error: null }
+    } catch (error) {
+      return {
+        sessionId: null,
+        error: error instanceof Error ? error.message : 'Browser storage is required.',
+      }
+    }
+  })
+  const sessionId = session.sessionId
+  const cities = useQuery(api.cases.listCities, {}) ?? knownCities
   const currentCase = useQuery(
     api.cases.getCase,
-    caseId ? { caseId } : 'skip',
+    caseId && sessionId ? { caseId, sessionId } : 'skip',
   )
   const activeStep = !caseId
     ? 0
@@ -28,6 +43,15 @@ function App() {
         currentCase?.specialty
       ? 2
       : 1
+
+  if (!sessionId) {
+    return (
+      <main className="configuration-error" role="alert">
+        <h1>CareCompass needs browser storage.</h1>
+        <p>{session.error}</p>
+      </main>
+    )
+  }
 
   return (
     <main className="app-shell">
@@ -48,7 +72,11 @@ function App() {
         </p>
       </section>
 
-      <ol className="workflow-progress" aria-label="CareCompass process">
+      <ol
+        className="workflow-progress"
+        aria-label="CareCompass process"
+        aria-live="polite"
+      >
         {progressSteps.map((step, index) => {
           const complete = currentCase?.status === 'done' || index < activeStep
           const current = index === activeStep && currentCase?.status !== 'done'
@@ -70,17 +98,38 @@ function App() {
       </ol>
 
       <Recorder
+        sessionId={sessionId}
         city={city}
         onCityChange={setCity}
+        cities={cities}
         onCaseCreated={setCaseId}
       />
 
-      {caseId && <CaseView caseId={caseId} caseRecord={currentCase} />}
+      {caseId && (
+        <CaseView
+          caseId={caseId}
+          sessionId={sessionId}
+          caseRecord={currentCase}
+          onRetry={() => setCaseId(null)}
+        />
+      )}
 
       <aside className="safety-notice" aria-label="Medical disclaimer">
-        <strong>Not medical advice.</strong> In an emergency, call{' '}
-        {emergencyNumbersFor(currentCase?.city ?? city)}.
+        <strong>Not medical advice. In an emergency call your local emergency number.</strong>
+        <span>
+          {currentCase?.city ?? city}: {emergencyNumbersFor(currentCase?.city ?? city)}
+        </span>
       </aside>
+
+      <section className="how-it-works" aria-labelledby="how-it-works-title">
+        <p className="eyebrow" id="how-it-works-title">HOW IT WORKS</p>
+        <div className="partner-strip">
+          <span><strong>AssemblyAI</strong> transcribes</span>
+          <span><strong>Mastra</strong> routes care</span>
+          <span><strong>Firecrawl</strong> sources clinics</span>
+          <span><strong>Sentry</strong> monitors errors</span>
+        </div>
+      </section>
 
       <footer className="site-footer">
         <span>CareCompass</span>

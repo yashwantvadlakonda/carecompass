@@ -6,7 +6,9 @@ import { emergencyNumbersFor } from '../lib/destinations'
 
 type Props = {
   caseId: Id<'cases'>
+  sessionId: string
   caseRecord: Doc<'cases'> | null | undefined
+  onRetry: () => void
 }
 
 function formatLanguage(language: string) {
@@ -20,8 +22,8 @@ function formatLanguage(language: string) {
   }
 }
 
-export function CaseView({ caseId, caseRecord }: Props) {
-  const matches = useQuery(api.cases.listMatches, { caseId })
+export function CaseView({ caseId, sessionId, caseRecord, onRetry }: Props) {
+  const matches = useQuery(api.cases.listMatches, { caseId, sessionId })
   const [copyMessage, setCopyMessage] = useState('')
 
   async function copySummary(summary: string) {
@@ -55,7 +57,11 @@ export function CaseView({ caseId, caseRecord }: Props) {
       </div>
 
       {!caseRecord && (
-        <p className="case-loading" role="status">Connecting to the live case status…</p>
+        <div className="case-loading" role="status" aria-label="Loading case status">
+          <span className="skeleton-line skeleton-line-short" />
+          <span className="skeleton-line" />
+          <span className="skeleton-line skeleton-line-medium" />
+        </div>
       )}
 
       {caseRecord && caseRecord.status !== 'done' && caseRecord.status !== 'error' && (
@@ -71,6 +77,9 @@ export function CaseView({ caseId, caseRecord }: Props) {
         <div className="case-error" role="alert">
           <strong>This request could not be completed.</strong>
           <p>{caseRecord.error ?? 'Please try recording again.'}</p>
+          <button type="button" className="retry-button" onClick={onRetry}>
+            Try again
+          </button>
         </div>
       )}
 
@@ -125,13 +134,20 @@ export function CaseView({ caseId, caseRecord }: Props) {
         <section className="case-section clinic-results">
           <h3>Clinics in {caseRecord.city}</h3>
           {matches === undefined ? (
-            <p>Loading clinic matches…</p>
+            <div className="clinic-skeletons" role="status" aria-label="Loading clinic matches">
+              <span className="skeleton-clinic-card" />
+              <span className="skeleton-clinic-card" />
+            </div>
           ) : matches.length === 0 ? (
-            <p>
-              {caseRecord.status === 'done'
-                ? 'No clinics matching both this specialty and language were found in this city.'
-                : 'Checking clinic specialties and language support…'}
-            </p>
+            caseRecord.status === 'done' ? (
+              <p>No clinics matching this specialty were found in this city.</p>
+            ) : (
+              <div className="clinic-skeletons" role="status" aria-label="Searching clinics">
+                <p>Checking clinic specialties and language support…</p>
+                <span className="skeleton-clinic-card" />
+                <span className="skeleton-clinic-card" />
+              </div>
+            )
           ) : (
             <ol className="clinic-list">
               {matches.map((match, index) => (

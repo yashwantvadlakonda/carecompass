@@ -526,10 +526,10 @@
   padding: 16px 18px;
   display: grid;
   gap: 4px;
-  border: 1px solid var(--amber-line);
+  border: 1px solid #cf8279;
   border-radius: 10px;
-  color: #66511e;
-  background: var(--amber);
+  color: #762c26;
+  background: #fff0ee;
   font-size: 14px;
   line-height: 1.5;
   animation: content-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -629,6 +629,79 @@
   line-height: 1.5;
 }
 
+.retry-button {
+  min-height: 40px;
+  margin-top: 12px;
+  padding: 0 14px;
+  border: 1px solid #d6a39d;
+  border-radius: 8px;
+  color: #762c26;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.retry-button:hover {
+  background: #fff8f7;
+}
+
+.retry-button:active {
+  transform: scale(0.98);
+}
+
+.retry-button:focus-visible,
+.sample-case-button:focus-visible {
+  outline: 3px solid rgb(24 125 119 / 26%);
+  outline-offset: 2px;
+}
+
+.case-loading {
+  margin-top: 20px;
+  display: grid;
+  gap: 11px;
+}
+
+.skeleton-line,
+.skeleton-clinic-card {
+  display: block;
+  border-radius: 7px;
+  background: linear-gradient(90deg, #edf2f0 25%, #f7f9f8 50%, #edf2f0 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.45s ease-in-out infinite;
+}
+
+.skeleton-line {
+  width: 86%;
+  height: 12px;
+}
+
+.skeleton-line-short {
+  width: 42%;
+}
+
+.skeleton-line-medium {
+  width: 67%;
+}
+
+.clinic-skeletons {
+  display: grid;
+  gap: 10px;
+}
+
+.clinic-skeletons > p {
+  margin: 6px 0 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.skeleton-clinic-card {
+  height: 86px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
 .safety-notice {
   max-width: 720px;
   margin: 30px 0;
@@ -653,6 +726,39 @@
 
 .sentry-test-button {
   margin-left: auto;
+}
+
+.how-it-works {
+  max-width: 720px;
+  margin: 0 0 26px;
+  padding: 0 2px;
+}
+
+.how-it-works .eyebrow {
+  margin-bottom: 12px;
+}
+
+.partner-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.partner-strip span {
+  padding: 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  background: rgb(255 255 255 / 62%);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.partner-strip strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: 12px;
 }
 
 .input-method-toggle,
@@ -811,6 +917,78 @@
   font-weight: 400;
 }
 
+.typed-language-field input[type='file'] {
+  min-height: 52px;
+  padding: 6px;
+  font-weight: 400;
+}
+
+.typed-language-field input[type='file']::file-selector-button {
+  min-height: 36px;
+  margin-right: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--teal-dark);
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.audio-upload-panel {
+  margin-top: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.sample-cases {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.sample-cases-label {
+  display: block;
+  margin-bottom: 9px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.sample-cases-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sample-case-button {
+  min-height: 39px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--teal-dark);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+}
+
+.sample-case-button:hover:not(:disabled) {
+  border-color: #9dc2b9;
+  background: #f7fbf9;
+}
+
+.sample-case-button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.sample-case-button:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
 .submit-text-button {
   min-height: 50px;
   padding: 0 16px;
@@ -883,6 +1061,15 @@
   }
 }
 
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 .configuration-error {
   max-width: 640px;
   margin: 12vh auto;
@@ -940,6 +1127,10 @@
   .case-view-heading,
   .triage-heading {
     flex-direction: column;
+  }
+
+  .partner-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .pipeline-steps {
