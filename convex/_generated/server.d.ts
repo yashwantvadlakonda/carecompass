@@ -31,6 +31,7 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly ASSEMBLYAI_API_KEY: string | undefined;
+  readonly CLINIC_SEED_KEY: string | undefined;
   readonly FIRECRAWL_API_KEY: string | undefined;
   readonly OPENAI_API_KEY: string | undefined;
 };

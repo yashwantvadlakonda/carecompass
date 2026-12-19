@@ -9,10 +9,10 @@ export const getPatientReport = internalQuery({
   args: { caseId: v.id('cases') },
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
-    if (!caseRecord?.transcript) return null
+    if (!caseRecord || caseRecord.status !== 'triaging') return null
     return {
       language: caseRecord.language,
-      transcript: caseRecord.transcript,
+      transcript: caseRecord.transcript ?? '',
     }
   },
 })
@@ -30,7 +30,7 @@ export const saveTriage = internalMutation({
   },
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
-    if (!caseRecord) throw new Error('The case could not be found.')
+    if (!caseRecord || caseRecord.status !== 'triaging') return false
     await ctx.db.patch('cases', args.caseId, {
       specialty: args.specialty,
       urgency: args.urgency,
@@ -41,6 +41,7 @@ export const saveTriage = internalMutation({
     await ctx.scheduler.runAfter(0, internal.clinics.match, {
       caseId: args.caseId,
     })
+    return true
   },
 })
 
@@ -51,10 +52,11 @@ export const saveError = internalMutation({
   },
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
-    if (!caseRecord) throw new Error('The case could not be found.')
+    if (!caseRecord || caseRecord.status !== 'triaging') return false
     await ctx.db.patch('cases', args.caseId, {
       status: 'error',
       error: args.error,
     })
+    return true
   },
 })

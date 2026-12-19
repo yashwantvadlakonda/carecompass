@@ -4,14 +4,14 @@ import { Firecrawl } from 'firecrawl'
 import { z } from 'zod'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
-import { env, internalAction } from './_generated/server'
+import { action, env, internalAction } from './_generated/server'
 import { clinicSources, type ClinicCity } from './clinicSources'
 
 const clinicSchema = z.object({
   name: z.string().trim().min(1).max(200),
-  specialties: z.array(z.string().trim().min(1).max(100)),
-  languages: z.array(z.string().trim().min(1).max(80)),
-  contact: z.string().trim().max(500),
+  specialties: z.array(z.string().trim().min(1).max(100)).min(1),
+  languages: z.array(z.string().trim().min(1).max(80)).min(1),
+  contact: z.string().trim().max(500).optional(),
 })
 
 const languageNames: Record<string, string> = {
@@ -81,21 +81,36 @@ function citySources(city: string | undefined) {
       urls.map((url) => ({ city: sourceCity, url })),
     )
   }
-  if (!(city in clinicSources)) {
+  if (!Object.prototype.hasOwnProperty.call(clinicSources, city)) {
     throw new Error(`Unsupported clinic seed city: ${city}`)
   }
   return clinicSources[city as ClinicCity].map((url) => ({ city, url }))
 }
 
-export const seed = internalAction({
-  args: { city: v.optional(v.string()) },
+export const seed = action({
+  args: {
+    city: v.optional(v.string()),
+    seedKey: v.string(),
+  },
   handler: async (ctx, args) => {
+    const expectedKey = env.CLINIC_SEED_KEY
+    if (!expectedKey) {
+      throw new Error('Missing required Convex environment variable CLINIC_SEED_KEY.')
+    }
+    if (args.seedKey !== expectedKey) {
+      throw new Error('Clinic seeding is restricted to authorized maintainers.')
+    }
+
     const apiKey = env.FIRECRAWL_API_KEY
     if (!apiKey) {
       throw new Error('Missing required Convex environment variable FIRECRAWL_API_KEY.')
     }
 
-    const firecrawl = new Firecrawl({ apiKey })
+    const firecrawl = new Firecrawl({
+      apiKey,
+      timeoutMs: 40_000,
+      maxRetries: 1,
+    })
     const sources = citySources(args.city)
     const failures: string[] = []
     let inserted = 0
@@ -104,7 +119,6 @@ export const seed = internalAction({
     for (const source of sources) {
       try {
         const alreadySeeded = await ctx.runQuery(internal.clinicsState.hasSource, {
-          city: source.city,
           sourceUrl: source.url,
         })
         if (alreadySeeded) {
@@ -113,7 +127,11 @@ export const seed = internalAction({
         }
 
         const page = await firecrawl.scrape(source.url, {
-          formats: [{ type: 'json', schema: clinicSchema }],
+          formats: [{
+            type: 'json',
+            schema: clinicSchema,
+            prompt: 'Extract only clinic facts explicitly present on this page. Do not infer languages, specialties, clinic names, or contacts. Include only languages the clinic explicitly says its staff speak or interpreter services it explicitly offers.',
+          }],
         })
         if (page.metadata?.statusCode && page.metadata.statusCode >= 400) {
           throw new Error(`Source page returned HTTP ${page.metadata.statusCode}.`)
@@ -125,7 +143,9 @@ export const seed = internalAction({
           {
             city: source.city,
             ...extracted,
-            contact: extracted.contact || undefined,
+            specialties: [...new Set(extracted.specialties)],
+            languages: [...new Set(extracted.languages)],
+            contact: extracted.contact?.trim() || undefined,
             sourceUrl: source.url,
           },
         )
@@ -138,6 +158,9 @@ export const seed = internalAction({
       }
     }
 
+    console.info(
+      `Firecrawl clinic seed complete: inserted ${inserted}, skipped ${skipped}, failed ${failures.length}.`,
+    )
     if (failures.length > 0) {
       throw new Error(
         `Seeded ${inserted} clinic records and skipped ${skipped}; ${failures.length} source(s) failed: ${failures.join(' | ')}`,
@@ -155,8 +178,16 @@ export const match = internalAction({
         await ctx.runQuery(internal.clinicsState.getMatchData, {
           caseId: args.caseId,
         })
+      if (!specialty || !language) {
+        await ctx.runMutation(internal.clinicsState.saveMatchingError, {
+          caseId: args.caseId,
+          error: 'The case is missing its specialty or detected language. Please try again.',
+        })
+        return
+      }
+
       const existingIds = new Set(existingClinicIds)
-      const candidates = clinics
+      const ranked = clinics
         .map((clinic) => {
           const specialtyMatch = specialtyScore(specialty, clinic.specialties)
           const languageMatch = languageScore(language, clinic.languages)
@@ -164,19 +195,31 @@ export const match = internalAction({
             clinic,
             specialtyMatch,
             languageMatch,
-            score: specialtyMatch + languageMatch,
+            score:
+              specialtyMatch +
+              languageMatch +
+              (clinic.contact ? 0.25 : 0),
           }
         })
-        .filter(
-          (candidate) =>
-            candidate.specialtyMatch > 0 &&
-            candidate.languageMatch > 0 &&
-            !existingIds.has(candidate.clinic._id),
-        )
+        .filter((candidate) => candidate.specialtyMatch > 0)
         .sort((left, right) => right.score - left.score)
+      const hasLanguageMatch = ranked.some((candidate) => candidate.languageMatch > 0)
+      const candidates = ranked.filter(
+        (candidate) =>
+          !existingIds.has(candidate.clinic._id) &&
+          (!hasLanguageMatch || candidate.languageMatch > 0),
+      )
 
       for (const [index, candidate] of candidates.entries()) {
-        const reason = `${candidate.clinic.name} in ${city} lists ${candidate.clinic.specialties.find((value) => specialtyScore(specialty, [value]) > 0)} and ${candidate.clinic.languages.find((value) => languageScore(language, [value]) > 0)}.`
+        const listedSpecialty = candidate.clinic.specialties.find(
+          (value) => specialtyScore(specialty, [value]) > 0,
+        )
+        const listedLanguage = candidate.clinic.languages.find(
+          (value) => languageScore(language, [value]) > 0,
+        )
+        const reason = listedLanguage
+          ? `${candidate.clinic.name} in ${city} lists ${listedSpecialty} and ${listedLanguage} support.`
+          : `No clinic in ${city} lists ${language} support. ${candidate.clinic.name} matches the specialty; confirm language support directly.`
         await ctx.runMutation(internal.clinicsState.insertMatch, {
           caseId: args.caseId,
           clinicId: candidate.clinic._id,

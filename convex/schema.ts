@@ -4,6 +4,7 @@ import { v } from 'convex/values'
 export default defineSchema({
   cases: defineTable({
     audioId: v.optional(v.id('_storage')),
+    sessionId: v.string(),
     city: v.string(),
     inputMethod: v.optional(v.union(v.literal('voice'), v.literal('text'))),
     status: v.union(
@@ -23,7 +24,10 @@ export default defineSchema({
     ),
     doctorSummary: v.optional(v.string()),
     error: v.optional(v.string()),
-  }).index('by_transcript', ['transcriptId']),
+    createdAt: v.number(),
+  })
+    .index('by_transcript', ['transcriptId'])
+    .index('by_session', ['sessionId']),
   clinics: defineTable({
     city: v.string(),
     name: v.string(),
@@ -31,7 +35,9 @@ export default defineSchema({
     languages: v.array(v.string()),
     contact: v.optional(v.string()),
     sourceUrl: v.string(),
-  }).index('by_city', ['city']),
+  })
+    .index('by_city', ['city'])
+    .index('by_source', ['sourceUrl']),
   matches: defineTable({
     caseId: v.id('cases'),
     clinicId: v.id('clinics'),

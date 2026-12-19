@@ -1,13 +1,21 @@
 import { httpRouter } from 'convex/server'
 import { internal } from './_generated/api'
-import { httpAction } from './_generated/server'
+import { env, httpAction } from './_generated/server'
 
 const webhookPayload = httpAction(async (ctx, request) => {
+  const expectedSecret = env.ASSEMBLYAI_API_KEY
+  const suppliedSecret = request.headers.get('X-CareCompass-Webhook-Secret')
+  if (!expectedSecret || suppliedSecret !== expectedSecret) {
+    console.error('AssemblyAI webhook authentication failed.')
+    return new Response(null, { status: 200 })
+  }
+
   let payload: unknown
   try {
     payload = await request.json()
   } catch {
-    return new Response('Expected a JSON webhook payload.', { status: 400 })
+    console.error('AssemblyAI webhook received invalid JSON.')
+    return new Response(null, { status: 200 })
   }
 
   if (
@@ -18,15 +26,19 @@ const webhookPayload = httpAction(async (ctx, request) => {
     !('status' in payload) ||
     (payload.status !== 'completed' && payload.status !== 'error')
   ) {
-    return new Response('Invalid AssemblyAI webhook payload.', { status: 400 })
+    console.error('AssemblyAI webhook received an invalid payload.')
+    return new Response(null, { status: 200 })
   }
 
-  await ctx.runAction(internal.assembly.finalize, {
-    transcriptId: payload.transcript_id,
-    status: payload.status,
-  })
+  try {
+    await ctx.scheduler.runAfter(0, internal.assembly.finalize, {
+      transcriptId: payload.transcript_id,
+    })
+  } catch (error) {
+    console.error('Unable to queue AssemblyAI webhook finalization.', error)
+  }
 
-  return new Response(null, { status: 204 })
+  return new Response(null, { status: 200 })
 })
 
 const http = httpRouter()

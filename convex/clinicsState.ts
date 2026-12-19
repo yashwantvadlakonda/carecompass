@@ -1,17 +1,14 @@
 import { v } from 'convex/values'
-import { internalQuery, internalMutation } from './_generated/server'
+import { internalMutation, internalQuery } from './_generated/server'
 
 export const hasSource = internalQuery({
-  args: {
-    city: v.string(),
-    sourceUrl: v.string(),
-  },
+  args: { sourceUrl: v.string() },
   handler: async (ctx, args) => {
-    const cityClinics = await ctx.db
+    const clinic = await ctx.db
       .query('clinics')
-      .withIndex('by_city', (q) => q.eq('city', args.city))
-      .collect()
-    return cityClinics.some((clinic) => clinic.sourceUrl === args.sourceUrl)
+      .withIndex('by_source', (q) => q.eq('sourceUrl', args.sourceUrl))
+      .first()
+    return clinic !== null
   },
 })
 
@@ -25,13 +22,11 @@ export const saveExtractedClinic = internalMutation({
     sourceUrl: v.string(),
   },
   handler: async (ctx, args) => {
-    const cityClinics = await ctx.db
+    const existing = await ctx.db
       .query('clinics')
-      .withIndex('by_city', (q) => q.eq('city', args.city))
-      .collect()
-    if (cityClinics.some((clinic) => clinic.sourceUrl === args.sourceUrl)) {
-      return false
-    }
+      .withIndex('by_source', (q) => q.eq('sourceUrl', args.sourceUrl))
+      .first()
+    if (existing) return false
 
     await ctx.db.insert('clinics', {
       ...args,
@@ -46,25 +41,33 @@ export const getMatchData = internalQuery({
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
     if (!caseRecord) throw new Error('The case could not be found.')
-    if (!caseRecord.specialty || !caseRecord.language) {
-      throw new Error('The case is missing its specialty or detected language.')
+    if (caseRecord.status !== 'matching') {
+      return {
+        city: caseRecord.city,
+        specialty: caseRecord.specialty ?? '',
+        language: caseRecord.language ?? '',
+        status: caseRecord.status,
+        clinics: [],
+        existingClinicIds: [],
+      }
     }
 
     const [clinics, matches] = await Promise.all([
       ctx.db
         .query('clinics')
         .withIndex('by_city', (q) => q.eq('city', caseRecord.city))
-        .collect(),
+        .take(100),
       ctx.db
         .query('matches')
         .withIndex('by_case', (q) => q.eq('caseId', args.caseId))
-        .collect(),
+        .take(100),
     ])
 
     return {
       city: caseRecord.city,
-      specialty: caseRecord.specialty,
-      language: caseRecord.language,
+      specialty: caseRecord.specialty ?? '',
+      language: caseRecord.language ?? '',
+      status: caseRecord.status,
       clinics,
       existingClinicIds: matches.map((match) => match.clinicId),
     }
@@ -79,10 +82,13 @@ export const insertMatch = internalMutation({
     reason: v.string(),
   },
   handler: async (ctx, args) => {
+    const caseRecord = await ctx.db.get('cases', args.caseId)
+    if (!caseRecord || caseRecord.status !== 'matching') return false
+
     const matches = await ctx.db
       .query('matches')
       .withIndex('by_case', (q) => q.eq('caseId', args.caseId))
-      .collect()
+      .take(100)
     if (matches.some((match) => match.clinicId === args.clinicId)) return false
 
     await ctx.db.insert('matches', args)
@@ -94,11 +100,12 @@ export const setMatchingDone = internalMutation({
   args: { caseId: v.id('cases') },
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
-    if (!caseRecord) throw new Error('The case could not be found.')
+    if (!caseRecord || caseRecord.status !== 'matching') return false
     await ctx.db.patch('cases', args.caseId, {
       status: 'done',
       error: undefined,
     })
+    return true
   },
 })
 
@@ -109,10 +116,11 @@ export const saveMatchingError = internalMutation({
   },
   handler: async (ctx, args) => {
     const caseRecord = await ctx.db.get('cases', args.caseId)
-    if (!caseRecord) throw new Error('The case could not be found.')
+    if (!caseRecord || caseRecord.status !== 'matching') return false
     await ctx.db.patch('cases', args.caseId, {
       status: 'error',
       error: args.error,
     })
+    return true
   },
 })

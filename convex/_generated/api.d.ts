@@ -15,6 +15,7 @@ import type * as clinicSources from "../clinicSources.js";
 import type * as clinics from "../clinics.js";
 import type * as clinicsState from "../clinicsState.js";
 import type * as http from "../http.js";
+import type * as specialties from "../specialties.js";
 import type * as triage from "../triage.js";
 import type * as triageState from "../triageState.js";
 
@@ -32,6 +33,7 @@ declare const fullApi: ApiFromModules<{
   clinics: typeof clinics;
   clinicsState: typeof clinicsState;
   http: typeof http;
+  specialties: typeof specialties;
   triage: typeof triage;
   triageState: typeof triageState;
 }>;
